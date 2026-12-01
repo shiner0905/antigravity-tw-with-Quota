@@ -1,11 +1,11 @@
 # Antigravity 台灣繁體中文 ＋ 右上角儀表（Context Meter）一鍵共存整合
 
-[![Platform](https://img.shields.io/badge/Platform-Windows-blue.svg)](#快速開始)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-blue.svg)](#快速開始)
 [![Locale](https://img.shields.io/badge/Locale-繁體中文%20(台灣%20zh--TW)-brightgreen.svg)](#功能特色)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.12.0-339933.svg)](#環境需求)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-讓 **Google Antigravity 桌面版** 同時擁有 **完整台灣繁體中文介面**（主畫面、設定頁、原生選單、系統匣、Sidecar 面板）與 **右上角對話上下文／生成速度／Token 用量儀表（含全繁體面板設定）** 的 Windows 一鍵整合方案。
+讓 **Google Antigravity 桌面版** 同時擁有 **完整台灣繁體中文介面**（主畫面、設定頁、原生選單、系統匣、Sidecar 面板）與 **右上角對話上下文／生成速度／Token 用量儀表（含全繁體面板設定）** 的 Windows / macOS 一鍵整合方案。
 
 ---
 
@@ -46,7 +46,7 @@
 ## 🚀 快速開始
 
 ### 環境需求
-- 作業系統：Windows 10 / 11
+- 作業系統：Windows 10 / 11 或 macOS（已於 macOS Antigravity v2.36.0 實測通過）
 - [Node.js](https://nodejs.org/) **v22.12.0 以上**（安裝時一路點「下一步」即可，執行期無須額外執行 `npm install`）
 - 本機已安裝官方 **Antigravity 桌面版**（含乾淨英文原版備份或尚未受損的 `app.asar`）
 
@@ -71,8 +71,23 @@
 4. 看到 **`[成功] Antigravity 台灣繁體中文 ＋ 右上角儀表 安裝完成！`** 後，重新開啟 Antigravity 即可。
 
 ### 還原官方英文原版
-1. 完全關閉 Antigravity。
-2. 點兩下執行 **`點兩下還原官方原版.bat`**。
+1. 完全關閉 Antigravity（macOS 請按 `Cmd + Q`）。
+2. Windows：點兩下執行 **`點兩下還原官方原版.bat`**；macOS：於終端機執行 `npm run restore`。
+
+### 🍎 macOS 使用說明
+macOS 版 `/Applications/Antigravity.app` 啟用了 `ElectronAsarIntegrity`（SHA-256）與官方簽章，因此本專案在 macOS 上會自動：
+1. 於疊加 Context Meter 時略過舊版完整性中止警告並保護 `Info.plist` 快照。
+2. 套用完成後呼叫 `antigravity2-TW` 內建的 `resignAppOnMac()`，同步更新 `Contents/Info.plist` 內的 `ElectronAsarIntegrity` 雜湊值並執行本機 ad-hoc 重簽（`codesign --force --deep --sign -`）。
+
+**macOS 安裝步驟：**
+1. 按 **`Cmd + Q`** 完全退出 Antigravity。
+2. 於終端機進入本專案目錄並執行：
+   ```bash
+   npm run dry-run        # 先做隔離乾跑預檢（不改動真實 App）
+   npm run install-patch  # 實際套用台灣繁體中文＋右上角儀表並重簽
+   ```
+3. 重新開啟 Antigravity 即可（首次以 ad-hoc 重簽開啟時，macOS 可能會重新詢問檔案／鑰匙圈權限）。
+4. 如需還原為官方英文原版：完全退出後執行 `npm run restore`（或重新安裝官方 DMG 恢復官方簽章）。
 
 ---
 

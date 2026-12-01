@@ -33,20 +33,49 @@ function parseArgs(argv) {
 }
 
 function isAntigravityRunning() {
-  if (process.platform !== 'win32') return false;
-  try {
-    const out = childProcess.execSync('tasklist /fi "imagename eq Antigravity.exe" /nh', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    return out.toLowerCase().includes('antigravity.exe');
-  } catch {
-    return false;
+  if (process.platform === 'win32') {
+    try {
+      const out = childProcess.execSync('tasklist /fi "imagename eq Antigravity.exe" /nh', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      return out.toLowerCase().includes('antigravity.exe');
+    } catch {
+      return false;
+    }
   }
+  if (process.platform === 'darwin') {
+    try {
+      const res = childProcess.spawnSync('/usr/bin/pgrep', ['-x', 'Antigravity'], { stdio: 'ignore' });
+      return res.status === 0;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 function closeAntigravityProcesses() {
-  console.log('[步驟] 偵測到 Antigravity.exe 正在執行，正在關閉以解除檔案鎖...');
-  try { childProcess.execSync('taskkill /im Antigravity.exe >nul 2>nul'); } catch { }
   const buf = new SharedArrayBuffer(4);
   const arr = new Int32Array(buf);
+  if (process.platform === 'darwin') {
+    console.log('[步驟] 偵測到 Antigravity 正在執行，正在嘗試安全退出...');
+    try { childProcess.spawnSync('/usr/bin/osascript', ['-e', 'tell application "Antigravity" to quit'], { stdio: 'ignore' }); } catch { }
+    for (let i = 0; i < 15; i++) {
+      Atomics.wait(arr, 0, 0, 300);
+      if (!isAntigravityRunning()) break;
+    }
+    if (isAntigravityRunning()) {
+      try { childProcess.spawnSync('/usr/bin/pkill', ['-x', 'Antigravity'], { stdio: 'ignore' }); } catch { }
+      for (let i = 0; i < 10; i++) {
+        Atomics.wait(arr, 0, 0, 300);
+        if (!isAntigravityRunning()) break;
+      }
+    }
+    if (isAntigravityRunning()) {
+      throw new Error('無法自動關閉 Antigravity，請手動按 Cmd+Q 完全退出後再重試。');
+    }
+    return;
+  }
+  console.log('[步驟] 偵測到 Antigravity.exe 正在執行，正在關閉以解除檔案鎖...');
+  try { childProcess.execSync('taskkill /im Antigravity.exe >nul 2>nul'); } catch { }
   for (let i = 0; i < 10; i++) {
     Atomics.wait(arr, 0, 0, 300);
     if (!isAntigravityRunning()) break;
@@ -82,6 +111,15 @@ function findOfficialBackup(targetAsar, stateDir) {
     for (const f of fs.readdirSync(backupDir)) {
       if (f.startsWith(`app-${targetVersion}-`) && f.endsWith('-base.asar')) {
         candidates.push(path.join(backupDir, f));
+      }
+    }
+  }
+
+  const repoBackupDir = path.join(WORKSPACE_ROOT, 'backups');
+  if (fs.existsSync(repoBackupDir)) {
+    for (const f of fs.readdirSync(repoBackupDir)) {
+      if (f.endsWith('.asar')) {
+        candidates.push(path.join(repoBackupDir, f));
       }
     }
   }
@@ -138,10 +176,21 @@ function restoreOfficial(args) {
   if (!isDryRun) {
     try {
       const engine = require(path.join(TW_DIR, 'localization_engine.js'));
+      if (process.platform === 'darwin' && typeof engine.resignAppOnMac === 'function') {
+        console.log('[macOS] 正在同步更新 Info.plist ElectronAsarIntegrity 並執行本機 ad-hoc 重簽...');
+        const resigned = engine.resignAppOnMac(resDir);
+        if (!resigned) {
+          throw new Error('macOS ad-hoc 重簽失敗，請檢查終端機輸出或重新下載官方安裝檔。');
+        }
+      }
       if (typeof engine.cleanElectronCache === 'function') {
         engine.cleanElectronCache();
       }
-    } catch { }
+    } catch (e) {
+      if (process.platform === 'darwin' && String(e.message || '').includes('重簽失敗')) {
+        throw e;
+      }
+    }
   }
 
   console.log(`[成功] 已還原為官方原版英文 (v${afterInfo.version})：${targetAsar}`);

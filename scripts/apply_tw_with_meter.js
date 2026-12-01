@@ -153,13 +153,23 @@ function detectWindowsAntigravityWatcher() {
 }
 
 function isAntigravityRunning() {
-  if (process.platform !== 'win32') return false;
-  try {
-    const out = childProcess.execSync('tasklist /fi "imagename eq Antigravity.exe" /nh', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    return out.toLowerCase().includes('antigravity.exe');
-  } catch {
-    return false;
+  if (process.platform === 'win32') {
+    try {
+      const out = childProcess.execSync('tasklist /fi "imagename eq Antigravity.exe" /nh', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      return out.toLowerCase().includes('antigravity.exe');
+    } catch {
+      return false;
+    }
   }
+  if (process.platform === 'darwin') {
+    try {
+      const res = childProcess.spawnSync('/usr/bin/pgrep', ['-x', 'Antigravity'], { stdio: 'ignore' });
+      return res.status === 0;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 function sleepSync(ms) {
@@ -169,6 +179,25 @@ function sleepSync(ms) {
 }
 
 function closeAntigravityProcesses() {
+  if (process.platform === 'darwin') {
+    console.log('[步驟] 偵測到 Antigravity 正在執行，正在嘗試安全退出...');
+    try { childProcess.spawnSync('/usr/bin/osascript', ['-e', 'tell application "Antigravity" to quit'], { stdio: 'ignore' }); } catch { }
+    for (let i = 0; i < 15; i++) {
+      sleepSync(300);
+      if (!isAntigravityRunning()) break;
+    }
+    if (isAntigravityRunning()) {
+      try { childProcess.spawnSync('/usr/bin/pkill', ['-x', 'Antigravity'], { stdio: 'ignore' }); } catch { }
+      for (let i = 0; i < 10; i++) {
+        sleepSync(300);
+        if (!isAntigravityRunning()) break;
+      }
+    }
+    if (isAntigravityRunning()) {
+      throw new Error('無法自動關閉 Antigravity，請手動按 Cmd+Q 完全退出 Antigravity 後再重試。');
+    }
+    return;
+  }
   console.log('[步驟] 偵測到 Antigravity.exe 正在執行，正在關閉以解除檔案鎖...');
   try { childProcess.execSync('taskkill /im Antigravity.exe >nul 2>nul'); } catch { }
   for (let i = 0; i < 10; i++) {
@@ -185,6 +214,16 @@ function closeAntigravityProcesses() {
   if (isAntigravityRunning()) {
     throw new Error('無法自動關閉 Antigravity.exe，請手動完全退出 Antigravity（包含系統匣圖示）後再重試。');
   }
+}
+
+function resolveMacPlistPath(resDir) {
+  if (process.platform !== 'darwin') return null;
+  const resolved = path.resolve(resDir);
+  if (path.basename(resolved) === 'Resources' && path.basename(path.dirname(resolved)) === 'Contents') {
+    const plistPath = path.join(path.dirname(resolved), 'Info.plist');
+    if (fs.existsSync(plistPath)) return plistPath;
+  }
+  return null;
 }
 
 function findCleanBaseAsar(targetAsar, stateDir, extraSearchDirs = []) {
@@ -228,7 +267,8 @@ function findCleanBaseAsar(targetAsar, stateDir, extraSearchDirs = []) {
     }
   }
 
-  for (const dir of extraSearchDirs) {
+  const repoBackupDir = path.join(WORKSPACE_ROOT, 'backups');
+  for (const dir of [...extraSearchDirs, repoBackupDir]) {
     if (dir && fs.existsSync(dir)) {
       for (const f of fs.readdirSync(dir)) {
         if (f.endsWith('.asar')) {
@@ -380,6 +420,13 @@ async function runIntegration(args) {
   const cleanBaseCopy = path.join(snapshotDir, `clean-base-${cleanBase.version}-${stamp}.asar`);
   fs.copyFileSync(cleanBase.path, cleanBaseCopy);
 
+  const macPlistPath = isDryRun ? null : resolveMacPlistPath(targetResDir);
+  let emergencyPlistSnapshot = null;
+  if (macPlistPath) {
+    emergencyPlistSnapshot = path.join(snapshotDir, `pre-tw-meter-${cleanBase.version}-${stamp}-Info.plist`);
+    fs.copyFileSync(macPlistPath, emergencyPlistSnapshot);
+  }
+
   const stageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-tw-stage-'));
   const stageResDir = path.join(stageRoot, 'resources');
   fs.mkdirSync(stageResDir, { recursive: true });
@@ -433,6 +480,7 @@ async function runIntegration(args) {
     const installRes = await installContextViewer({
       path: targetAsar,
       stateDir,
+      allowIntegrityOverride: process.platform === 'darwin',
       modules: {
         meter: { enabled: true },
         chinese: { enabled: false, language: 'en', brandTitle: 'english' },
@@ -471,6 +519,18 @@ async function runIntegration(args) {
     console.log('[6/6] 正在執行最終 ASAR 完整性、繁體中文與儀表模組驗證...');
     const finalInfo = verifyFinalAsar(targetAsar);
 
+    if (!isDryRun && process.platform === 'darwin' && macPlistPath) {
+      console.log('[macOS] 正在同步更新 Info.plist ElectronAsarIntegrity 並執行本機 ad-hoc 重簽...');
+      const engine = require(path.join(TW_DIR, 'localization_engine.js'));
+      if (typeof engine.resignAppOnMac !== 'function') {
+        throw new Error('localization_engine.js 未匯出 resignAppOnMac，無法完成 macOS 重簽。');
+      }
+      const resigned = engine.resignAppOnMac(targetResDir);
+      if (!resigned) {
+        throw new Error('macOS ad-hoc 重簽失敗，為避免啟動閃退已觸發自動回滾。');
+      }
+    }
+
     if (!isDryRun) {
       // 清除 Electron 快取（僅清除快取目錄，絕不動對話紀錄或設定）
       try {
@@ -504,6 +564,9 @@ async function runIntegration(args) {
         const rbTmp = path.join(targetResDir, `app.asar.rb_${Date.now()}`);
         fs.copyFileSync(emergencySnapshot, rbTmp);
         fs.renameSync(rbTmp, targetAsar);
+        if (macPlistPath && emergencyPlistSnapshot && fs.existsSync(emergencyPlistSnapshot)) {
+          fs.copyFileSync(emergencyPlistSnapshot, macPlistPath);
+        }
         console.error(`[已回滾] 已將目標 app.asar 還原至執行前狀態 (${emergencySnapshot})。`);
       }
     } catch (rbErr) {
